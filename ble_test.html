@@ -90,11 +90,24 @@ function setConnected(on) {
 }
 
 // 보드 → 폰: 4바이트 [seq, class_id, prob%, rev]
+// 보드 → 폰
+//  ble_test.ino: 4바이트 [seq, class_id, prob%, rev]
+//  gesture.ino : 8바이트 [seq, type, a, b, ...] (type 1 제스처 a=class b=확률, 2 바퀴 a=누적, 3 미끼, 4 온습도 a=℃ b=%)
 function onEvent(ev) {
   const v = ev.target.value;
-  const seq = v.getUint8(0), cls = v.getUint8(1), prob = v.getUint8(2), rev = v.getUint8(3);
-  $("evName").textContent = CLASS_NAMES[cls] || ("알 수 없음 " + cls);
-  $("evRaw").textContent = "seq " + seq + " / prob " + prob + "% / rev " + rev;
+  const seq = v.getUint8(0);
+  if (v.byteLength === 4) {
+    const cls = v.getUint8(1), prob = v.getUint8(2), rev = v.getUint8(3);
+    $("evName").textContent = CLASS_NAMES[cls] || ("알 수 없음 " + cls);
+    $("evRaw").textContent = "seq " + seq + " / prob " + prob + "% / rev " + rev;
+    return;
+  }
+  const type = v.getUint8(1), a = v.getUint8(2), b = v.getUint8(3);
+  if (type === 1) { $("evName").textContent = CLASS_NAMES[a] || ("알 수 없음 " + a); $("evRaw").textContent = "seq " + seq + " / 확률 " + b + "%"; }
+  else if (type === 2) { $("evRaw").textContent = "seq " + seq + " / 릴링 누적 " + a + "바퀴"; }
+  else if (type === 3) { $("evName").textContent = "미끼 끼우기(근접 센서)"; }
+  else if (type === 4) { $("evRaw").textContent = "seq " + seq + " / 온도 " + v.getInt8(2) + "℃ 습도 " + b + "%"; }
+  log("수신 type " + type + " a " + a + " b " + b);
 }
 
 $("btnConnect").onclick = async () => {
