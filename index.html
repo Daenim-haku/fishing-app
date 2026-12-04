@@ -229,19 +229,22 @@ code{font-size:12px;word-break:break-all}
       <select id="optDemo"><option value="">자동(확률)</option><option value="common">common</option><option value="rare">rare</option><option value="epic">epic</option><option value="legendary">legendary</option></select></div>
     <div class="set"><div><b>릴링 계산 기준</b><div class="small">보드가 센 바퀴 수 / 릴링 인식 시간(예비안)</div></div>
       <select id="optReelMode"><option value="revs">바퀴 수 (보드)</option><option value="time">릴링 시간</option></select></div>
+    <div class="set"><div><b>이동하면 낚시 취소</b><div class="small">계속 걸으면(약 3~4초 이상) 낚싯줄을 거둡니다.</div></div>
+      <input type="checkbox" id="optMove" checked></div>
     <div class="set"><div><b>미끼 필수</b><div class="small">미끼 없이 던지면 입질이 오지 않습니다.</div></div>
       <input type="checkbox" id="optBait" checked></div>
     <div class="set"><div><b>효과음</b><div class="small">아이폰 무음 스위치가 켜져 있으면 들리지 않을 수 있습니다.</div></div>
       <input type="checkbox" id="optSound" checked></div>
     <div class="set"><div><b>인식 확률 기준</b><div class="small">이보다 낮은 확률의 인식은 게임에 쓰지 않습니다(%).</div></div>
-      <input type="number" id="optProb" min="0" max="100" value="70" style="width:72px"></div>
+      <input type="number" id="optProb" min="0" max="100" value="60" style="width:72px"></div>
     <div class="set"><div><b>소리 테스트</b></div><button class="small" id="btnSound">재생</button></div>
   </div>
   <div class="card small">
     <div class="label">게임 규칙 (게임용 값)</div>
     <div>등급 확률: common 60% · rare 25% · epic 12% · legendary 3%</div>
     <div>목표 바퀴 = 4 + 크기(cm) ÷ 12 · 물고기가 거셀 때 2바퀴 이상 감으면 줄 끊어짐</div>
-    <div>입질 후 2초 안에 후킹 · 잔잔할 때 5초 동안 감지 않으면 도망</div>
+    <div>이동: 첫 감지는 경고, 5초 안에 또 감지되면(계속 걷기) 낚시 취소</div>
+    <div>입질 후 3.5초 안에 후킹 · 캐스팅 직후 1.5초는 후킹 무시 · 잔잔할 때 5초 동안 감지 않으면 도망</div>
     <div>날씨: 추움(&lt;18℃) epic×1.5 · 더움(&gt;26℃) common×1.3 · 습함(≥60%) rare×1.2, legendary×2</div>
   </div>
   <div class="card small">
@@ -290,13 +293,15 @@ const T_GESTURE = 1, T_REEL = 2, T_BAIT = 3, T_ENV = 4;
 /* [2] 게임 설정값 — 설계 확정본 3장·10장의 값 (시연하며 조정 가능) */
 const CFG = {
   WAIT_MIN: 2000, WAIT_MAX: 6000,     // 캐스팅 후 입질까지 무작위 대기(ms)
-  BITE_WINDOW: 2000,                  // 입질 후 후킹해야 하는 시간(ms)
+  BITE_WINDOW: 3500,                  // 입질 후 후킹해야 하는 시간(ms) — 사람 반응 + 보드 인식 지연(약 0.5~1초)을 고려해 2초→3.5초
+  CAST_GRACE: 1500,                   // 캐스팅 직후 이 시간 동안의 후킹 인식은 무시 (던진 뒤 팔 동작이 후킹으로 읽히는 것 방지)
   CALM_IDLE_LIMIT: 5000,              // 잔잔할 때 이 시간 동안 안 감으면 도망(ms)
   CALM_MIN: 2000, CALM_MAX: 4000,     // 잔잔 구간 길이(ms)
   STRONG_MIN: 1500, STRONG_MAX: 3000, // 거센 구간 길이(ms)
   STRONG_BREAK_REVS: 2,               // 거셀 때 이만큼 감으면 줄 끊어짐
   SEC_PER_REV: 0.8,                   // "릴링 시간" 기준일 때 1바퀴로 칠 시간(초)
   NO_BAIT_MSG_MS: 3500,               // 미끼 없이 던졌을 때 안내 후 대기로 돌아가는 시간
+  MOVE_CONFIRM_WINDOW: 5000,          // 첫 이동 신호 뒤 이 시간 안에 또 오면 낚시 취소(ms)
 };
 const TIER_P = { common: 60, rare: 25, epic: 12, legendary: 3 };
 const TIER_KO = { common: "흔함", rare: "희귀", epic: "영웅", legendary: "전설" };
@@ -327,7 +332,8 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* 저장 불가 환경 */ } },
 };
-const opt = Object.assign({ sim: false, demo: "", reelMode: "revs", bait: true, sound: true, prob: 70 }, store.get("fish.opt", {}));
+const opt = Object.assign({ sim: false, demo: "", reelMode: "revs", bait: true, sound: true, prob: 60, moveCancel: true }, store.get("fish.opt", {}));
+if (opt.v !== 2) { opt.prob = 60; opt.v = 2; }   // v2: 보드가 릴링을 60% 이상에서 보내므로 기준을 60%로 맞춤
 function saveOpt() { store.set("fish.opt", opt); }
 
 /* =====================================================================
@@ -452,7 +458,7 @@ function handlePacket(view) {
    ===================================================================== */
 const G = {
   state: "idle", bait: false, until: 0, fish: null, need: 0, prog: 0,
-  mood: "calm", moodUntil: 0, strongRevs: 0, lastReelAt: 0, lastReelEvt: 0, reelAcc: 0,
+  mood: "calm", moodUntil: 0, strongRevs: 0, lastReelAt: 0, lastReelEvt: 0, reelAcc: 0, moveWarnAt: -1e9, castAt: -1e9,
   weather: null,
 };
 const PRED_HIST = [];
@@ -470,14 +476,27 @@ function onGesture(name, prob) {
 
 function handleGesture(name) {
   const t = now();
-  if (name === "move" && G.state !== "idle") { endFishing("자리를 옮겼어요. 낚싯줄을 거둡니다.", "fail", false); return true; }
+  if (name === "move" && G.state !== "idle") {
+    // 이동은 한 번에 취소하지 않는다: 첫 신호는 경고만, 5초 안에 한 번 더 오면(계속 걷는 중) 취소
+    // (v2: 입질 대기 중 몸을 조금 움직였을 때 낚시가 끊기던 문제 → 보드는 1.5초 이상 걸어야 신호를 보내고 2초마다 반복)
+    if (!opt.moveCancel) { log("이동 감지 (설정에서 이동 취소 꺼짐)"); return false; }
+    if (t - G.moveWarnAt < CFG.MOVE_CONFIRM_WINDOW) { endFishing("자리를 옮겼어요. 낚싯줄을 거둡니다.", "fail", false); return true; }
+    G.moveWarnAt = t; log("이동 감지: 계속 걸으면 낚시가 취소됩니다");
+    $("stateHint").textContent = "걷고 있나요? 계속 이동하면 낚시가 취소돼요.";
+    return true;
+  }
   if (name === "cut") { log("줄 끊기 동작 감지 → 게임 반응 없음(negative)"); return false; }
   switch (G.state) {
     case "idle":
       if (name === "cast") { doCast(); return true; }
       return false;
     case "wait":
-      if (name === "hook") { sfx.play("early"); log("헛챔질: 입질 전에 챘어요"); setState("idle", "헛챔질!", "입질(찌가 쑥 들어감) 뒤에 채야 합니다. 다시 던져 보세요."); return true; }
+      if (name === "hook") {
+        if (t - G.castAt < CFG.CAST_GRACE) return false;   // 던진 직후의 팔 동작은 무시
+        sfx.play("early"); log("헛챔질: 입질 전에 챘어요 (계속 기다립니다)");
+        $("stateHint").textContent = "헛챔질! 찌가 쑥 들어가는 입질 뒤에 채세요.";
+        return true;
+      }
       return false;
     case "bite":
       if (name === "hook") { doHook(); return true; }
@@ -522,13 +541,14 @@ function doCast() {
     G.until = now() + CFG.NO_BAIT_MSG_MS;
     return;
   }
+  G.castAt = now();
   setState("wait", "입질을 기다리는 중…", "찌가 쑥 들어가면 바로 후킹!");
   G.until = now() + rand(CFG.WAIT_MIN, CFG.WAIT_MAX);
   log("캐스팅");
 }
 
 function startBite() {
-  setState("bite", "입질! 지금 채세요!", "2초 안에 후킹하세요.");
+  setState("bite", "입질! 지금 채세요!", `${CFG.BITE_WINDOW / 1000}초 안에 후킹하세요.`);
   G.until = now() + CFG.BITE_WINDOW;
   sfx.play("bite"); sendCmd(3, 1);
 }
@@ -723,7 +743,7 @@ document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click
 }));
 function applyOpt() {
   $("optSim").checked = opt.sim; $("optDemo").value = opt.demo; $("optReelMode").value = opt.reelMode;
-  $("optBait").checked = opt.bait; $("optSound").checked = opt.sound; $("optProb").value = opt.prob;
+  $("optMove").checked = opt.moveCancel; $("optBait").checked = opt.bait; $("optSound").checked = opt.sound; $("optProb").value = opt.prob;
   $("simCard").classList.toggle("hidden", !opt.sim);
   $("simPill").classList.toggle("hidden", !opt.sim);
   $("demoPill").classList.toggle("hidden", !opt.demo);
@@ -732,6 +752,7 @@ $("optSim").addEventListener("change", (e) => { opt.sim = e.target.checked; save
 $("optDemo").addEventListener("change", (e) => { opt.demo = e.target.value; saveOpt(); applyOpt(); });
 $("optReelMode").addEventListener("change", (e) => { opt.reelMode = e.target.value; saveOpt(); });
 $("optBait").addEventListener("change", (e) => { opt.bait = e.target.checked; saveOpt(); });
+$("optMove").addEventListener("change", (e) => { opt.moveCancel = e.target.checked; saveOpt(); });
 $("optSound").addEventListener("change", (e) => { opt.sound = e.target.checked; saveOpt(); });
 $("optProb").addEventListener("change", (e) => { opt.prob = Math.max(0, Math.min(100, Number(e.target.value) || 0)); saveOpt(); });
 $("btnSound").addEventListener("click", () => sfx.play("catch"));
